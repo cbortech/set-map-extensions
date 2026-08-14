@@ -90,7 +90,7 @@ export class CborSetExt extends CborTag {
   }
 
   override _toCDN(options: ToCDNOptions | undefined, depth: number): string {
-    if (options?.appStrings === false) return super._toCDN(options, depth);
+    if (options?.appPrefix === false) return super._toCDN(options, depth);
     // SET<<[...]>>_N controls the tag number's width; the inner array carries
     // its own indicators (e.g. [_ ...], [_1 ...]) inside the sequence.
     const eiSuffix = resolveEiSuffix(

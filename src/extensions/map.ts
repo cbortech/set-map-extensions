@@ -44,7 +44,7 @@ function toHex(bytes: Uint8Array): string {
 
 /**
  * CBOR tag(259, map) whose toCDN() emits `MAP<<{...}>>` notation.
- * Falls back to generic `259({...})` tag notation only when `appStrings` is
+ * Falls back to generic `259({...})` tag notation only when `appPrefix` is
  * `false`; a suffix after `>>` controls the tag head's encoding width, same
  * as `SET<<...>>_N`.
  */
@@ -54,7 +54,7 @@ export class CborTaggedMapExt extends CborTag {
   }
 
   override _toCDN(options: ToCDNOptions | undefined, depth: number): string {
-    if (options?.appStrings === false) return super._toCDN(options, depth);
+    if (options?.appPrefix === false) return super._toCDN(options, depth);
     const eiSuffix = resolveEiSuffix(
       options,
       this.encodingWidth,
