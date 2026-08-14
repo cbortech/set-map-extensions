@@ -13,6 +13,7 @@
 import {
   CBOR,
   type CborExtension,
+  type EncodingWidth,
   type FromJSOptions,
   type ToCDNOptions,
   type ToJSOptions,
@@ -21,8 +22,6 @@ import { CborMap, CborTag, type CborItem } from '@cbortech/cbor/ast';
 
 export const PREFIX_MAP = 'MAP';
 export const TAG_MAP = 259n;
-
-type EncodingWidth = NonNullable<CborTag['encodingWidth']>;
 
 // Tag 259 needs a two-byte argument (0x0103), so its canonical width is 1.
 const CANONICAL_TAG_WIDTH: EncodingWidth = 1;
@@ -44,7 +43,7 @@ function toHex(bytes: Uint8Array): string {
 
 /**
  * CBOR tag(259, map) whose toCDN() emits `MAP<<{...}>>` notation.
- * Falls back to generic `259({...})` tag notation only when `appStrings` is
+ * Falls back to generic `259({...})` tag notation only when `appPrefix` is
  * `false`; a suffix after `>>` controls the tag head's encoding width, same
  * as `SET<<...>>_N`.
  */
@@ -54,7 +53,7 @@ export class CborTaggedMapExt extends CborTag {
   }
 
   override _toCDN(options: ToCDNOptions | undefined, depth: number): string {
-    if (options?.appStrings === false) return super._toCDN(options, depth);
+    if (options?.appPrefix === false) return super._toCDN(options, depth);
     const eiSuffix = resolveEiSuffix(
       options,
       this.encodingWidth,

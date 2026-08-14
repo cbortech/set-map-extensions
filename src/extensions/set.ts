@@ -14,6 +14,7 @@
 import {
   CBOR,
   type CborExtension,
+  type EncodingWidth,
   type FromCBOROptions,
   type FromJSOptions,
   type ToCDNOptions,
@@ -23,8 +24,6 @@ import { CborArray, CborTag, type CborItem } from '@cbortech/cbor/ast';
 
 export const PREFIX_SET = 'SET';
 export const TAG_SET = 258n;
-
-type EncodingWidth = Exclude<CborTag['encodingWidth'], undefined>;
 
 // Tag 258 needs a two-byte argument (0x0102), so its canonical width is 1.
 const CANONICAL_TAG_WIDTH: EncodingWidth = 1;
@@ -90,7 +89,7 @@ export class CborSetExt extends CborTag {
   }
 
   override _toCDN(options: ToCDNOptions | undefined, depth: number): string {
-    if (options?.appStrings === false) return super._toCDN(options, depth);
+    if (options?.appPrefix === false) return super._toCDN(options, depth);
     // SET<<[...]>>_N controls the tag number's width; the inner array carries
     // its own indicators (e.g. [_ ...], [_1 ...]) inside the sequence.
     const eiSuffix = resolveEiSuffix(

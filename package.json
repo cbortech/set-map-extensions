@@ -1,6 +1,6 @@
 {
   "name": "@cbortech/set-map-extensions",
-  "version": "0.1.0",
+  "version": "0.27.0",
   "description": "Set (CBOR tag 258) and Map (CBOR tag 259) application-extensions for @cbortech/cbor",
   "keywords": [
     "cbor",
@@ -50,7 +50,7 @@
     "build": "vite build",
     "prepack": "npm run build",
     "watch": "vite build --watch",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node ./node_modules/typescript/bin/tsc --noEmit",
     "start": "node dist/index.js",
     "dev": "npm run build && npm start",
     "clean": "node -e \"['dist','coverage'].forEach(d=>require('fs').rmSync(d,{recursive:true,force:true}))\"",
@@ -67,21 +67,22 @@
     "format:check": "prettier --check ."
   },
   "peerDependencies": {
-    "@cbortech/cbor": "^0.26.0"
+    "@cbortech/cbor": "^0.27.0"
   },
   "devDependencies": {
-    "@cbortech/cbor": "^0.26.0",
-    "@types/node": "^24.12.4",
-    "@vitest/browser": "^4.1.6",
-    "@vitest/browser-playwright": "^4.1.6",
-    "@vitest/coverage-v8": "^4.1.6",
-    "@vitest/ui": "^4.1.6",
+    "@cbortech/cbor": "^0.27.0",
+    "@types/node": "^24.13.3",
+    "@typescript/typescript6": "^6.0.2",
+    "@vitest/browser": "^4.1.10",
+    "@vitest/browser-playwright": "^4.1.10",
+    "@vitest/coverage-v8": "^4.1.10",
+    "@vitest/ui": "^4.1.10",
     "cross-env": "^10.1.0",
-    "playwright": "^1.60.0",
-    "prettier": "^3.8.3",
-    "typescript": "^5.9.3",
-    "vite": "^8.0.12",
-    "vite-plugin-dts": "^4.5.4",
-    "vitest": "^4.1.6"
+    "playwright": "^1.62.1",
+    "prettier": "^3.9.6",
+    "typescript": "^7.0.2",
+    "vite": "^8.2.1",
+    "vite-plugin-dts": "^5.0.3",
+    "vitest": "^4.1.10"
   }
 }

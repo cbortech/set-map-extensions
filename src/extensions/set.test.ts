@@ -36,10 +36,10 @@ describe('set — SET<<[...]>>', () => {
     expect(bytesToHex(value.toCBOR())).toBe('d9010280');
   });
 
-  test('falls back to numeric tag notation when appStrings is false', () => {
+  test('falls back to numeric tag notation when appPrefix is false', () => {
     const value = cbor.fromCDN(CDN);
 
-    expect(value.toCDN({ appStrings: false })).toBe('258(["a","b","c"])');
+    expect(value.toCDN({ appPrefix: false })).toBe('258(["a","b","c"])');
   });
 
   test('round-trips through CBOR decoding with the extension', () => {

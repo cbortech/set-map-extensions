@@ -69,10 +69,10 @@ describe('MAP<<{...}>> — map form', () => {
     expect(js.get('inner')!.get('a')).toBe(1);
   });
 
-  test('falls back to numeric tag notation when appStrings is false', () => {
+  test('falls back to numeric tag notation when appPrefix is false', () => {
     const value = cbor.fromCDN('MAP<<{"key": "value"}>>');
 
-    expect(value.toCDN({ appStrings: false })).toBe('259({"key":"value"})');
+    expect(value.toCDN({ appPrefix: false })).toBe('259({"key":"value"})');
   });
 });
 
