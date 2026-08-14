@@ -67,21 +67,21 @@
     "format:check": "prettier --check ."
   },
   "peerDependencies": {
-    "@cbortech/cbor": "^0.26.0"
+    "@cbortech/cbor": "^0.27.0"
   },
   "devDependencies": {
-    "@cbortech/cbor": "^0.26.0",
-    "@types/node": "^24.12.4",
-    "@vitest/browser": "^4.1.6",
-    "@vitest/browser-playwright": "^4.1.6",
-    "@vitest/coverage-v8": "^4.1.6",
-    "@vitest/ui": "^4.1.6",
+    "@cbortech/cbor": "^0.27.0",
+    "@types/node": "^24.13.3",
+    "@vitest/browser": "^4.1.10",
+    "@vitest/browser-playwright": "^4.1.10",
+    "@vitest/coverage-v8": "^4.1.10",
+    "@vitest/ui": "^4.1.10",
     "cross-env": "^10.1.0",
-    "playwright": "^1.60.0",
-    "prettier": "^3.8.3",
+    "playwright": "^1.62.1",
+    "prettier": "^3.9.6",
     "typescript": "^5.9.3",
-    "vite": "^8.0.12",
+    "vite": "^8.2.1",
     "vite-plugin-dts": "^4.5.4",
-    "vitest": "^4.1.6"
+    "vitest": "^4.1.10"
   }
 }
