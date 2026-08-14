@@ -9,8 +9,7 @@ export default defineConfig({
   plugins: [
     dts({
       include: ['src/**/*'],
-      outDir: 'dist',
-      rollupTypes: true,
+      exclude: ['src/**/*.test.ts'],
     }),
   ],
   build: {
