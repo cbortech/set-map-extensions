@@ -1,6 +1,6 @@
 {
   "name": "@cbortech/set-map-extensions",
-  "version": "0.1.0",
+  "version": "0.27.0",
   "description": "Set (CBOR tag 258) and Map (CBOR tag 259) application-extensions for @cbortech/cbor",
   "keywords": [
     "cbor",
