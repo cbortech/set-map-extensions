@@ -19,47 +19,32 @@ import {
   type ToJSOptions,
 } from '@cbortech/cbor';
 import { CborMap, CborTag, type CborItem } from '@cbortech/cbor/ast';
+import { encodingKey, optionsForContent, withPrefix } from './shared';
 
 export const PREFIX_MAP = 'MAP';
 export const TAG_MAP = 259n;
 
-// Tag 259 needs a two-byte argument (0x0103), so its canonical width is 1.
-const CANONICAL_TAG_WIDTH: EncodingWidth = 1;
-
-function resolveEiSuffix(
-  options: ToCDNOptions | undefined,
-  encodingWidth: CborTag['encodingWidth'],
-  canonicalWidth: EncodingWidth
-): string {
-  const mode = options?.encodingIndicators ?? 'auto';
-  if (mode === 'never') return '';
-  if (mode === 'always') return `_${encodingWidth ?? canonicalWidth}`;
-  return encodingWidth !== undefined ? `_${encodingWidth}` : '';
-}
-
-function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-}
-
 /**
  * CBOR tag(259, map) whose toCDN() emits `MAP<<{...}>>` notation.
- * Falls back to generic `259({...})` tag notation only when `appPrefix` is
- * `false`; a suffix after `>>` controls the tag head's encoding width, same
- * as `SET<<...>>_N`.
+ * The `MAP<<...>>` notation is specific to this extension; see
+ * docs/cdn-map-notation.md.
  */
 export class CborTaggedMapExt extends CborTag {
   constructor(content: CborMap, options?: { encodingWidth?: EncodingWidth }) {
     super(TAG_MAP, content, options);
   }
 
-  override _toCDN(options: ToCDNOptions | undefined, depth: number): string {
-    if (options?.appPrefix === false) return super._toCDN(options, depth);
-    const eiSuffix = resolveEiSuffix(
+  override _toCDN(
+    options: ToCDNOptions | undefined,
+    depth: number,
+    path?: readonly unknown[]
+  ): string {
+    return withPrefix(
+      PREFIX_MAP,
+      this,
       options,
-      this.encodingWidth,
-      CANONICAL_TAG_WIDTH
+      super._toCDN(options, depth, path)
     );
-    return `${PREFIX_MAP}<<${this.content._toCDN(options, depth)}>>${eiSuffix}`;
   }
 }
 
@@ -73,11 +58,34 @@ export class CborTaggedMapExt extends CborTag {
  * options are forwarded to nested keys and values.
  */
 export class CborTaggedMapAsMapExt extends CborTaggedMapExt {
-  override _toJS(options?: ToJSOptions): Map<unknown, unknown> {
+  override _toJS(
+    options?: ToJSOptions,
+    path: readonly unknown[] = [],
+    occurrence: readonly unknown[] = []
+  ): Map<unknown, unknown> {
+    const parent = this.content as CborMap;
     const result = new Map<unknown, unknown>();
-    for (const [k, v] of (this.content as CborMap).entries) {
-      result.set(k._toJS(options), v._toJS(options));
+    if (!options?.itemOptions && !options?.extensions?.length) {
+      for (const [k, v] of parent.entries)
+        result.set(k._toJS(options), v._toJS(options));
+      return result;
     }
+    // `itemOptions` and the hooks of extensions are for keys and values too.
+    // The same paths and occurrences as for the entries of a CborMap.
+    parent.entries.forEach(([k, v], i) => {
+      const key = k._toJSChild(options, path, [...occurrence, `k${i}`], {
+        parent,
+        isMapKey: true,
+        keyNode: k,
+      });
+      const value = v._toJSChild(
+        options,
+        [...path, key],
+        [...occurrence, `v${i}`],
+        { parent, keyNode: k }
+      );
+      result.set(key, value);
+    });
     return result;
   }
 }
@@ -122,11 +130,12 @@ export const map: CborExtension = {
     // {a: 1} objects); a plain CBOR map cannot contain duplicate keys, so
     // collapse them here the same way toJS() collapses decoded duplicates —
     // last value wins, keeping the first occurrence's position.
+    const contentOptions = optionsForContent(options);
     const seen = new Map<string, [CborItem, CborItem]>();
     for (const [k, v] of value) {
-      const keyItem = CBOR.fromJS(k, options);
-      const valueItem = CBOR.fromJS(v, options);
-      seen.set(toHex(keyItem.toCBOR()), [keyItem, valueItem]);
+      const keyItem = CBOR.fromJS(k, contentOptions);
+      const valueItem = CBOR.fromJS(v, contentOptions);
+      seen.set(encodingKey(keyItem), [keyItem, valueItem]);
     }
     return new CborTaggedMapAsMapExt(new CborMap([...seen.values()]));
   },

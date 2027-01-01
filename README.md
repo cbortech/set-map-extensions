@@ -166,7 +166,7 @@ See [docs/cdn-map-notation.md](docs/cdn-map-notation.md) for the full notation s
 
 | Extension | `toJS()`                                                                              | `fromJS()`                                     |
 | --------- | ------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `set`     | JavaScript `Set` (insertion order preserved; duplicates collapse)                     | `Set` → tag 258 array in insertion order       |
+| `set`     | JavaScript `Set` (insertion order preserved; elements equal in JavaScript collapse)   | `Set` → tag 258 array in insertion order       |
 | `map`     | JavaScript `Map` (insertion order preserved; duplicate keys keep the last occurrence) | every `Map` instance → tag 259 over a CBOR map |
 
 To encode an untagged CBOR map with non-text keys, use `MapEntries` from `@cbortech/cbor` instead of `Map`.

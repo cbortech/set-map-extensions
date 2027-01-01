@@ -21,58 +21,67 @@ import {
   type ToJSOptions,
 } from '@cbortech/cbor';
 import { CborArray, CborTag, type CborItem } from '@cbortech/cbor/ast';
+import { encodingKey, optionsForContent, withPrefix } from './shared';
 
 export const PREFIX_SET = 'SET';
 export const TAG_SET = 258n;
 
-// Tag 258 needs a two-byte argument (0x0102), so its canonical width is 1.
-const CANONICAL_TAG_WIDTH: EncodingWidth = 1;
-
-function resolveEiSuffix(
-  options: ToCDNOptions | undefined,
-  encodingWidth: CborTag['encodingWidth'],
-  canonicalWidth: EncodingWidth
-): string {
-  const mode = options?.encodingIndicators ?? 'auto';
-  if (mode === 'never') return '';
-  if (mode === 'always') return `_${encodingWidth ?? canonicalWidth}`;
-  return encodingWidth !== undefined ? `_${encodingWidth}` : '';
-}
-
-function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-}
-
 /**
- * Index of the first element whose encoded CBOR bytes duplicate an earlier
- * element, or -1 when all elements are distinct.  Equality is byte-wise on
- * each element's own encoding, so two encodings of the same value with
- * different encoding indicators (e.g. `0` and `0_0`) are NOT duplicates.
+ * Indexes of the elements whose encoded CBOR bytes duplicate an earlier
+ * element.  Equality is byte-wise on each element's own encoding, so two
+ * encodings of the same value with different encoding indicators (e.g. `0`
+ * and `0_0`) are NOT duplicates.
  */
-function firstDuplicateIndex(items: readonly CborItem[]): number {
+function duplicateIndexes(items: readonly CborItem[]): number[] {
+  // Nothing to compare, so don't encode what may be deeply nested
+  if (items.length < 2) return [];
   const seen = new Set<string>();
-  for (let i = 0; i < items.length; i++) {
-    const key = toHex(items[i].toCBOR());
-    if (seen.has(key)) return i;
-    seen.add(key);
-  }
-  return -1;
+  const duplicates: number[] = [];
+  items.forEach((item, i) => {
+    const key = encodingKey(item);
+    if (seen.has(key)) duplicates.push(i);
+    else seen.add(key);
+  });
+  return duplicates;
 }
 
-function dedupeItems(items: readonly CborItem[]): CborItem[] {
-  const seen = new Set<string>();
-  const result: CborItem[] = [];
-  for (const item of items) {
-    const key = toHex(item.toCBOR());
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push(item);
-  }
-  return result;
+/** `items` without those at `indexes`. */
+function withoutItems(
+  items: readonly CborItem[],
+  indexes: readonly number[]
+): CborItem[] {
+  const removed = new Set(indexes);
+  return items.filter((_, i) => !removed.has(i));
 }
 
 /**
- * CBOR tag(258, array) whose toCDN() emits `SET<<[...]>>` notation.
+ * A copy of `array` with other items, but the same encoding, position and
+ * comments. The array itself may be used elsewhere, as an extension can return
+ * the same one again.
+ */
+function arrayWithItems(array: CborArray, items: CborItem[]): CborArray {
+  const copy = new CborArray(items, {
+    indefiniteLength: array.indefiniteLength,
+    encodingWidth: array.encodingWidth,
+  });
+  copy.start = array.start;
+  copy.end = array.end;
+  copy.blankLineBefore = array.blankLineBefore;
+  // The parser adds to these lists
+  copy.warnings = array.warnings && [...array.warnings];
+  const { leading, trailing, dangling } = array.comments ?? {};
+  copy.comments = array.comments && {
+    ...array.comments,
+    ...(leading && { leading: [...leading] }),
+    ...(trailing && { trailing: [...trailing] }),
+    ...(dangling && { dangling: [...dangling] }),
+  };
+  return copy;
+}
+
+/**
+ * CBOR tag(258, array) whose toCDN() emits `SET<<[...]>>` notation, or
+ * `258([...])` if there are duplicate elements.
  * The `SET<<...>>` notation is specific to this extension; see
  * docs/cdn-set-notation.md.
  */
@@ -88,16 +97,17 @@ export class CborSetExt extends CborTag {
     );
   }
 
-  override _toCDN(options: ToCDNOptions | undefined, depth: number): string {
-    if (options?.appPrefix === false) return super._toCDN(options, depth);
-    // SET<<[...]>>_N controls the tag number's width; the inner array carries
-    // its own indicators (e.g. [_ ...], [_1 ...]) inside the sequence.
-    const eiSuffix = resolveEiSuffix(
-      options,
-      this.encodingWidth,
-      CANONICAL_TAG_WIDTH
-    );
-    return `${PREFIX_SET}<<${this.content._toCDN(options, depth)}>>${eiSuffix}`;
+  override _toCDN(
+    options: ToCDNOptions | undefined,
+    depth: number,
+    path?: readonly unknown[]
+  ): string {
+    const tagNotation = super._toCDN(options, depth, path);
+    // Parsing `SET<<[1, 1]>>` with `strict: false` removes the duplicate, while
+    // `258([1, 1])` keeps it, and so the bytes.
+    if (duplicateIndexes((this.content as CborArray).items).length > 0)
+      return tagNotation;
+    return withPrefix(PREFIX_SET, this, options, tagNotation);
   }
 }
 
@@ -106,8 +116,12 @@ export class CborSetExt extends CborTag {
  * Produced by the `set` extension.
  */
 export class CborSetAsSetExt extends CborSetExt {
-  override _toJS(options?: ToJSOptions): Set<unknown> {
-    return new Set(this.content._toJS(options) as unknown[]);
+  override _toJS(
+    options?: ToJSOptions,
+    path?: readonly unknown[],
+    occurrence?: readonly unknown[]
+  ): Set<unknown> {
+    return new Set(this.content._toJS(options, path, occurrence) as unknown[]);
   }
 }
 
@@ -144,14 +158,13 @@ export const set: CborExtension = {
       array = new CborArray([...items]);
     }
 
-    const dupIndex = firstDuplicateIndex(array.items);
-    if (dupIndex >= 0) {
-      const msg = `${PREFIX_SET}<<...>>: duplicate element at index ${dupIndex}: ${array.items[dupIndex].toCDN()}`;
+    const duplicates = duplicateIndexes(array.items);
+    if (duplicates.length > 0) {
+      const [first] = duplicates;
+      const msg = `${PREFIX_SET}<<...>>: duplicate element at index ${first}: ${array.items[first].toCDN()}`;
       if (!onError) throw new SyntaxError(msg);
       onError(msg);
-      array = new CborArray(dedupeItems(array.items), {
-        indefiniteLength: array.indefiniteLength,
-      });
+      array = arrayWithItems(array, withoutItems(array.items, duplicates));
     }
 
     return new CborSetAsSetExt(array);
@@ -165,21 +178,23 @@ export const set: CborExtension = {
     if (tag !== TAG_SET) return undefined;
     if (!(value instanceof CborArray)) return undefined;
 
-    // Duplicate elements are a validity violation of tag 258.  `options`
-    // is only supplied by the binary CBOR decoder; report the violation
-    // through its warning machinery, but always preserve the elements
-    // as-is so the item re-encodes byte-for-byte.
+    // Duplicate elements are a validity violation of tag 258.  Report it
+    // through the warning machinery of `options`, but always preserve the
+    // elements as-is so the item re-encodes byte-for-byte.  Without `options`
+    // (`258([...])` in CDN before @cbortech/cbor passed them there too) it
+    // isn't known whether to be strict, so nothing is reported.
     if (options !== undefined) {
-      const dupIndex = firstDuplicateIndex(value.items);
-      if (dupIndex >= 0) {
-        const msg = `tag 258: set contains duplicate elements (element ${dupIndex})`;
+      const [first] = duplicateIndexes(value.items);
+      if (first !== undefined) {
+        const msg = `tag 258: set contains duplicate elements (element ${first})`;
         if (options.onWarning)
           options.onWarning({
             message: msg,
-            offset: value.items[dupIndex].start ?? 0,
+            offset: value.items[first].start ?? 0,
           });
         else if (options.silent !== true) console.warn(`CBOR: ${msg}`);
-        if (options.strict !== false) throw new Error(msg);
+        // A SyntaxError is what the CDN parser adds the position to
+        if (options.strict !== false) throw new SyntaxError(msg);
       }
     }
 
@@ -188,18 +203,15 @@ export const set: CborExtension = {
 
   fromJS(value: unknown, options: FromJSOptions): CborItem | undefined {
     if (!(value instanceof Set)) return undefined;
-    const items: CborItem[] = [];
-    const seen = new Set<string>();
-    for (const element of value) {
-      const item = CBOR.fromJS(element, options);
-      // Distinct JS values may still encode to identical CBOR (e.g. two
-      // {a: 1} objects); drop them so the encoded set stays valid.
-      const key = toHex(item.toCBOR());
-      if (seen.has(key)) continue;
-      seen.add(key);
-      items.push(item);
-    }
-    return new CborSetAsSetExt(new CborArray(items));
+    const contentOptions = optionsForContent(options);
+    const items = Array.from(value, (element) =>
+      CBOR.fromJS(element, contentOptions)
+    );
+    // Distinct JS values may still encode to identical CBOR (e.g. two
+    // {a: 1} objects); drop them so the encoded set stays valid.
+    return new CborSetAsSetExt(
+      new CborArray(withoutItems(items, duplicateIndexes(items)))
+    );
   },
 
   isJSType: (value: unknown): value is Set<unknown> => value instanceof Set,
