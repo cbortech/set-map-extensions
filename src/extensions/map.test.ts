@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { CBOR } from '@cbortech/cbor';
-import { CborMap, CborTag, CborTextString } from '@cbortech/cbor/ast';
+import { CBOR, CddlMismatchError, type CborExtension } from '@cbortech/cbor';
+import { CborMap, CborTag, CborTextString, CborUint } from '@cbortech/cbor/ast';
 import { CborTaggedMapAsMapExt, CborTaggedMapExt, map, TAG_MAP } from './map';
 
 const hexToBytes = (hex: string): Uint8Array =>
@@ -222,6 +222,89 @@ describe('MAP — fromJS', () => {
       'z',
       'a',
     ]);
+  });
+});
+
+describe('MAP — options', () => {
+  test('comments around the map are kept', () => {
+    const options = { preserveComments: true };
+    const value = cbor.fromCDN('MAP<< /a/ {1: 2} # b\n >>_2', options);
+
+    expect(value.toCDN({ indent: 2, ...options })).toBe(
+      'MAP<<\n  /a/ {\n    1: 2\n  } # b\n>>_2'
+    );
+    expect(value.toCDN(options)).toBe('MAP<<{1:2}>>_2');
+  });
+
+  test('preserveAppPrefix keeps the tag notation of the source', () => {
+    const source = '[259({1:2}),0x103_2({}),MAP<<{}>>]';
+    const value = cbor.fromCDN(source);
+
+    expect(value.toCDN({ preserveAll: true })).toBe(source);
+    expect(value.toCDN()).toBe('[MAP<<{1:2}>>,MAP<<{}>>_2,MAP<<{}>>]');
+  });
+
+  test('toCDN() itemOptions get paths from the root', () => {
+    const paths: (readonly unknown[])[] = [];
+    cbor.fromCDN('[MAP<<{"k": [1]}>>]').toCDN({
+      itemOptions: (_item, { path }) => {
+        paths.push(path);
+        return undefined;
+      },
+    });
+
+    // The key has the path of the map
+    expect(paths).toEqual([[], [0], [0], [0], [0, 'k'], [0, 'k', 0]]);
+  });
+
+  test('toJS() itemOptions apply to keys and values', () => {
+    const calls: [boolean | undefined, readonly unknown[]][] = [];
+    const itemOptions = (_item: unknown, ctx: object) => {
+      const { isMapKey, path } = ctx as {
+        isMapKey?: boolean;
+        path: readonly unknown[];
+      };
+      calls.push([isMapKey, path]);
+      return undefined;
+    };
+    const value = cbor.fromCDN('[MAP<<{"k": {"n": 1}}>>]');
+    const expected = [
+      [undefined, []],
+      [undefined, [0]],
+      [true, [0]],
+      [undefined, [0, 'k']],
+      [undefined, [0, 'k', 'n']],
+    ];
+
+    expect(value.toJS({ itemOptions })).toEqual([new Map([['k', { n: 1 }]])]);
+    expect(calls).toEqual(expected);
+  });
+
+  test('toJS() hooks of extensions apply to keys and values', () => {
+    const hook: CborExtension = {
+      toJS: (item) =>
+        item instanceof CborUint ? { value: `#${item.value}` } : undefined,
+    };
+
+    expect(
+      cbor.fromCDN('MAP<<{1: 2, 3: [4]}>>').toJS({ extensions: [hook] })
+    ).toEqual(
+      new Map<unknown, unknown>([
+        ['#1', '#2'],
+        ['#3', ['#4']],
+      ])
+    );
+  });
+
+  test('fromJS() validates the whole value against a CDDL schema', () => {
+    const cddl = 'root = #6.259({* tstr => int})';
+
+    expect(cbor.fromJS(new Map([['a', 1]]), { cddl }).toCDN()).toBe(
+      'MAP<<{"a":1}>>'
+    );
+    expect(() => cbor.fromJS(new Map([['a', 'x']]), { cddl })).toThrow(
+      CddlMismatchError
+    );
   });
 });
 

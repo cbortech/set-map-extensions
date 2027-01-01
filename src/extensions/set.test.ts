@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'vitest';
-import { CBOR, type DecodeWarning, type ParseWarning } from '@cbortech/cbor';
+import {
+  CBOR,
+  CddlMismatchError,
+  type CborExtension,
+  type DecodeWarning,
+  type FromJSOptions,
+  type ParseWarning,
+} from '@cbortech/cbor';
 import { CborArray, CborTag, CborUint } from '@cbortech/cbor/ast';
+import { map } from './map';
 import { CborSetAsSetExt, CborSetExt, set, PREFIX_SET, TAG_SET } from './set';
 
 const hexToBytes = (hex: string): Uint8Array =>
@@ -192,16 +200,98 @@ describe('set — validation', () => {
 
     expect(value).toBeInstanceOf(CborSetExt);
     expect(value.toCBOR()).toEqual(bytes);
-    expect(value.toCDN()).toBe('SET<<[1,1]>>');
+    expect(value.toCDN()).toBe('258([1,1])');
     expect(warnings).toHaveLength(1);
     expect(warnings[0].message).toContain('duplicate');
   });
 
-  test('258([...]) integer-tag notation does not validate duplicates', () => {
-    const value = cbor.fromCDN('258([1, 1])');
+  test('258([...]) keeps duplicates in non-strict mode', () => {
+    const value = cbor.fromCDN('258([1, 1])', { strict: false, silent: true });
 
     expect(value).toBeInstanceOf(CborSetExt);
     expect(bytesToHex(value.toCBOR())).toBe('d90102' + '820101');
+  });
+
+  test.each([
+    ['d90102' + '820101', '258([1,1])'],
+    ['da00000102' + '9f010201ff', '258_2([_ 1,2,1])'],
+    ['d90102' + '980300180000', '258([_0 0,0_0,0])'],
+    // The inner set or the outer one has the duplicates
+    ['d90102' + '8201' + 'd90102820202', 'SET<<[1,258([2,2])]>>'],
+    ['d90102' + '82' + 'd901028102'.repeat(2), '258([SET<<[2]>>,SET<<[2]>>])'],
+    ['d90103' + 'a101' + 'd90102820202', 'MAP<<{1:258([2,2])}>>'],
+  ])('%s with duplicates keeps its bytes through CDN', (hex, cdn) => {
+    const lenient = { strict: false, silent: true };
+    const both = new CBOR({ extensions: [set, map] });
+    const value = both.fromCBOR(hexToBytes(hex), lenient);
+
+    expect(value.toCDN()).toBe(cdn);
+    for (const options of [{}, { indent: 2 }, { preserveAll: true }]) {
+      const again = both.fromCDN(value.toCDN(options), lenient);
+      expect(bytesToHex(again.toCBOR())).toBe(hex);
+    }
+  });
+
+  // What `fromCDN('258([1, 1])')` does depends on whether the version of
+  // @cbortech/cbor passes options to parseTag() there, so call it directly.
+  test('parseTag() reports duplicates as its options ask for', () => {
+    const one = () => new CborUint(1);
+    const array = new CborArray([one(), one()]);
+    const warnings: DecodeWarning[] = [];
+    const onWarning = (w: DecodeWarning) => warnings.push(w);
+
+    expect(() => set.parseTag!(TAG_SET, array, { onWarning })).toThrow(
+      SyntaxError
+    );
+    expect(warnings).toHaveLength(1);
+    const lenient = set.parseTag!(TAG_SET, array, { strict: false, onWarning });
+    expect(warnings).toHaveLength(2);
+    expect((lenient as CborSetExt).content).toBe(array);
+    expect(set.parseTag!(TAG_SET, array)).toBeInstanceOf(CborSetExt);
+  });
+
+  test('removing duplicates keeps the encoding of the array', () => {
+    const lenient = { strict: false, silent: true };
+
+    expect(cbor.fromCDN('SET<<[_1 1, 2, 1, 2, 3]>>_2', lenient).toCDN()).toBe(
+      'SET<<[_1 1,2,3]>>_2'
+    );
+    expect(cbor.fromCDN('SET<<[_ 1, 1]>>', lenient).toCDN()).toBe(
+      'SET<<[_ 1]>>'
+    );
+  });
+
+  test('removing duplicates keeps the position and comments of the array', () => {
+    const options = { strict: false, silent: true, preserveComments: true };
+    const source = 'SET<</a/ [/b/ 1, 1] /c/>>';
+    const value = cbor.fromCDN(source, options) as CborSetExt;
+
+    expect(source.slice(value.content.start, value.content.end)).toBe(
+      '[/b/ 1, 1]'
+    );
+    expect(value.toCDN({ indent: 2, preserveComments: true })).toBe(
+      'SET<<\n  /a/ [\n    /b/ 1\n  ] /c/\n>>'
+    );
+  });
+
+  test('removing duplicates leaves an array alone that is used elsewhere', () => {
+    const array = new CborArray([new CborUint(1), new CborUint(1)], {
+      encodingWidth: 1,
+    });
+    const stored: CborExtension = {
+      appStringPrefixes: ['stored'],
+      parseAppString: () => array,
+    };
+    const value = CBOR.fromCDN("[stored'one', SET<<stored'one'>>]", {
+      extensions: [set, stored],
+      strict: false,
+      silent: true,
+    });
+
+    expect(bytesToHex(value.toCBOR())).toBe(
+      '82' + '99' + '0002' + '0101' + 'd90102' + '99' + '0001' + '01'
+    );
+    expect(array.items).toHaveLength(2);
   });
 });
 
@@ -252,6 +342,121 @@ describe('set — fromJS', () => {
     });
 
     expect(value.toJS()).toEqual(new Set([1]));
+  });
+});
+
+describe('set — options', () => {
+  test('comments around the array are kept', () => {
+    const options = { preserveComments: true };
+    const value = cbor.fromCDN('SET<< /a/ [1] /b/ >>_2', options);
+
+    expect(value.toCDN({ indent: 2, ...options })).toBe(
+      'SET<<\n  /a/ [\n    1\n  ] /b/\n>>_2'
+    );
+    expect(value.toCDN(options)).toBe('SET<<[1]>>_2');
+  });
+
+  test('preserveAppPrefix keeps the tag notation of the source', () => {
+    const source = '[258([1]),0x102_2([1]),SET<<[1]>>]';
+    const value = cbor.fromCDN(source);
+
+    expect(value.toCDN({ preserveAll: true })).toBe(source);
+    expect(value.toCDN({ preserveAppPrefix: true })).toBe(
+      '[258([1]),258_2([1]),SET<<[1]>>]'
+    );
+    expect(value.toCDN()).toBe('[SET<<[1]>>,SET<<[1]>>_2,SET<<[1]>>]');
+    // There is no source to keep
+    expect(
+      cbor.fromCBOR(hexToBytes('d9010280')).toCDN({ preserveAll: true })
+    ).toBe('SET<<[]>>');
+  });
+
+  test('toCDN() itemOptions apply to the array, with paths from the root', () => {
+    const value = cbor.fromCDN('{"s": SET<<[1, [2]]>>}');
+    // A set, as @cbortech/cbor may render an item more than once
+    const paths = new Set<string>();
+    const text = value.toCDN({
+      itemOptions: (item, { path, parent }) => {
+        paths.add(JSON.stringify(path));
+        return item instanceof CborArray && parent instanceof CborSetExt
+          ? { indent: 2 }
+          : undefined;
+      },
+    });
+
+    expect(text).toContain('SET<<[\n');
+    expect([...paths]).toEqual([
+      '[]',
+      '["s"]',
+      '["s",0]',
+      '["s",1]',
+      '["s",1,0]',
+    ]);
+  });
+
+  test('toJS() itemOptions get paths from the root', () => {
+    const paths: (readonly unknown[])[] = [];
+    cbor.fromCDN('{"s": SET<<[1, [2]]>>}').toJS({
+      itemOptions: (_item, { path }) => {
+        paths.push(path);
+        return undefined;
+      },
+    });
+
+    expect(paths).toEqual([[], ['s'], ['s', 0], ['s', 1], ['s', 1, 0]]);
+  });
+
+  test('fromJS() validates the whole value against a CDDL schema', () => {
+    const cddl = 'root = {s: #6.258([* int])}';
+
+    expect(cbor.fromJS({ s: new Set([1, 2]) }, { cddl }).toCDN()).toBe(
+      '{"s":SET<<[1,2]>>}'
+    );
+    expect(() => cbor.fromJS({ s: new Set(['x']) }, { cddl })).toThrow(
+      CddlMismatchError
+    );
+  });
+
+  // Without the schema, but with all others, however they are given
+  class Options {
+    #extensions = [set, map];
+    cddl = 'root = any';
+    get extensions() {
+      return this.#extensions;
+    }
+    get encodeIntegerAs() {
+      return 'float' as const;
+    }
+  }
+  const all = {
+    cddl: 'root = any',
+    extensions: [set, map],
+    encodeIntegerAs: 'float' as const,
+  };
+  test.each<[string, FromJSOptions]>([
+    ['enumerable', all],
+    [
+      'not enumerable',
+      Object.defineProperties(
+        { cddl: all.cddl },
+        {
+          extensions: { value: all.extensions },
+          encodeIntegerAs: { value: all.encodeIntegerAs },
+        }
+      ),
+    ],
+    ['frozen', Object.freeze({ ...all })],
+    ['inherited', Object.create(all) as FromJSOptions],
+    ['those of a class instance', new Options()],
+  ])('fromJS() with a schema keeps options that are %s', (_, options) => {
+    const js = new Set([new Map([['x', new Set([2])]])]);
+
+    expect(CBOR.fromJS(js, options).toCDN()).toBe(
+      'SET<<[MAP<<{"x":SET<<[2.0]>>}>>]>>'
+    );
+    expect(CBOR.fromJS(new Map([['x', js]]), options).toCDN()).toBe(
+      'MAP<<{"x":SET<<[MAP<<{"x":SET<<[2.0]>>}>>]>>}>>'
+    );
   });
 });
 
